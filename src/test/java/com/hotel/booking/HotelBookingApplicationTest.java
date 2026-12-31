@@ -1,0 +1,20 @@
+package com.hotel.booking;
+
+import com.hotel.booking.repository.RoomCategoryRepository;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+@SpringBootTest
+@ActiveProfiles("test")
+class HotelBookingApplicationTest {
+    @Autowired private RoomCategoryRepository categories;
+
+    @Test
+    void appliesDatabaseMigrationsAndSeedsSixRoomCategories() {
+        assertEquals(6, categories.count());
+    }
+}
