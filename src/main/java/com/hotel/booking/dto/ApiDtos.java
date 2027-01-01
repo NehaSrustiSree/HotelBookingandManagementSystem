@@ -10,10 +10,12 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -28,10 +30,10 @@ public final class ApiDtos {
             @NotBlank @Size(max = 120) String fullName,
             @NotBlank @Email @Size(max = 190) String email,
             @NotBlank @Size(min = 10, max = 72) String password,
-            @Size(max = 32) String phone) {
+            @NotBlank @Pattern(regexp = "[+()0-9 .-]{7,32}") String phone) {
     }
 
-    public record LoginRequest(@NotBlank @Email String email, @NotBlank String password) {
+    public record LoginRequest(@NotBlank @Email String email, @NotBlank String password, boolean rememberMe) {
     }
 
     public record ForgotPasswordRequest(@NotBlank @Email String email) {
@@ -43,7 +45,7 @@ public final class ApiDtos {
     public record UserResponse(Long id, String fullName, String email, String phone, Set<String> roles) {
     }
 
-    public record AuthResponse(String accessToken, String tokenType, LocalDateTime expiresAt, UserResponse user) {
+    public record AuthResponse(String accessToken, String tokenType, Instant expiresAt, UserResponse user) {
     }
 
     public record RoomResponse(Long id, String roomNumber, String category, String categorySlug, String description,
