@@ -50,6 +50,8 @@ Open <http://localhost:5174> after starting the port-forward. The MySQL data is 
 
 ## Managed deployment (Vercel, Render, and Railway)
 
+Live Vercel frontend: https://frontend-steel-nine-67.vercel.app
+
 Deployment configuration is included for a Vercel static frontend and a Docker-based Spring Boot service on Render. Provision a MySQL database on Railway separately; the Render service connects to it over Railway's public TCP endpoint.
 
 1. In Railway, provision MySQL and note its public hostname, port, database name, username, and password. Build `DB_URL` as `jdbc:mysql://HOST:PORT/DATABASE?sslMode=REQUIRED`; keep all credentials in provider environment settings.
