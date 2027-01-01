@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+
 const categories = [
   ["", "All suites"],
   ["standard", "Standard room"],
@@ -16,9 +18,61 @@ const tomorrow = (days = 1) => {
   return date.toISOString().slice(0, 10);
 };
 
+function storedToken() {
+  return sessionStorage.getItem("hotel-token") || localStorage.getItem("hotel-token");
+}
+
+function clearStoredSession() {
+  for (const storage of [sessionStorage, localStorage]) {
+    storage.removeItem("hotel-token");
+    storage.removeItem("hotel-user");
+    storage.removeItem("hotel-expires-at");
+  }
+}
+
+function storeSession(result, rememberMe) {
+  clearStoredSession();
+  const storage = rememberMe ? localStorage : sessionStorage;
+  storage.setItem("hotel-token", result.accessToken);
+  storage.setItem("hotel-user", JSON.stringify(result.user));
+  storage.setItem("hotel-expires-at", result.expiresAt);
+}
+
+function readStoredSession() {
+  const storage = sessionStorage.getItem("hotel-token") ? sessionStorage : localStorage;
+  try {
+    const expiresAt = storage.getItem("hotel-expires-at");
+    if (expiresAt && Date.parse(expiresAt) <= Date.now()) {
+      clearStoredSession();
+      return { user: null, expiresAt: null };
+    }
+    return {
+      user: JSON.parse(storage.getItem("hotel-user")),
+      expiresAt,
+    };
+  } catch {
+    clearStoredSession();
+    return { user: null, expiresAt: null };
+  }
+}
+
+function PasswordField({ name, label, autoComplete, minLength, maxLength, required = true }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <label>{label}<span className="password-control">
+      <input name={name} type={visible ? "text" : "password"} autoComplete={autoComplete}
+        minLength={minLength} maxLength={maxLength} required={required} />
+      <button type="button" className="password-toggle" onClick={() => setVisible(!visible)}
+        aria-label={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`}>
+        {visible ? "Hide" : "Show"}
+      </button>
+    </span></label>
+  );
+}
+
 async function request(path, options = {}) {
-  const token = localStorage.getItem("hotel-token");
-  const response = await fetch(path, {
+  const token = storedToken();
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -26,6 +80,9 @@ async function request(path, options = {}) {
       ...options.headers,
     },
   });
+  if (response.status === 401 && token) {
+    window.dispatchEvent(new Event("hotel:session-expired"));
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error || `Request failed (${response.status})`);
@@ -37,9 +94,9 @@ async function request(path, options = {}) {
 const money = (amount) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(amount || 0);
 
 export default function App() {
-  const [user, setUser] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("hotel-user")); } catch { return null; }
-  });
+  const [initialSession] = useState(readStoredSession);
+  const [user, setUser] = useState(initialSession.user);
+  const [expiresAt, setExpiresAt] = useState(initialSession.expiresAt);
   const resetToken = new URLSearchParams(window.location.search).get("token");
   const [page, setPage] = useState("home");
   const [rooms, setRooms] = useState([]);
@@ -57,12 +114,50 @@ export default function App() {
   const [dates, setDates] = useState({ checkIn: tomorrow(), checkOut: tomorrow(2), guests: 2, category: "" });
   const [modal, setModal] = useState(() => resetToken ? "reset" : "");
   const [editingProfile, setEditingProfile] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const isAdmin = user?.roles?.includes("ADMIN");
   const isReception = user?.roles?.includes("RECEPTIONIST");
+
+  useEffect(() => {
+    const expire = () => {
+      clearStoredSession();
+      setUser(null);
+      setExpiresAt(null);
+      setPage("home");
+      setModal("");
+      setNotice("Your session has expired. Please sign in again.");
+    };
+    window.addEventListener("hotel:session-expired", expire);
+    return () => window.removeEventListener("hotel:session-expired", expire);
+  }, []);
+
+  useEffect(() => {
+    if (!user || !expiresAt) return undefined;
+    const delay = Date.parse(expiresAt) - Date.now();
+    if (!Number.isFinite(delay) || delay <= 0) {
+      window.dispatchEvent(new Event("hotel:session-expired"));
+      return undefined;
+    }
+    const timer = window.setTimeout(() => window.dispatchEvent(new Event("hotel:session-expired")), delay);
+    return () => window.clearTimeout(timer);
+  }, [user, expiresAt]);
+
+  useEffect(() => {
+    if (page === "bookings" && !user) {
+      setPage("home");
+      setModal("login");
+    } else if (page === "admin" && !isAdmin) {
+      setPage("home");
+      if (user) showError(new Error("Administrator access is required."));
+    } else if (page === "reception" && !isReception && !isAdmin) {
+      setPage("home");
+      if (user) showError(new Error("Receptionist access is required."));
+    }
+  }, [page, user, isAdmin, isReception]);
 
   useEffect(() => {
     request("/api/rooms").then(setRooms).catch(() => setRooms([]));
@@ -114,19 +209,30 @@ export default function App() {
   async function authenticate(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const registering = modal === "register";
+    const password = form.get("password");
+    const rememberMe = form.get("rememberMe") === "on";
+    if (registering && password !== form.get("confirmPassword")) {
+      showError(new Error("Passwords do not match."));
+      return;
+    }
     setBusy(true);
     try {
-      const path = modal === "register" ? "/api/auth/register" : "/api/auth/login";
+      const path = registering ? "/api/auth/register" : "/api/auth/login";
       const body = {
         email: form.get("email"),
-        password: form.get("password"),
-        ...(modal === "register" ? { fullName: form.get("fullName"), phone: form.get("phone") } : {}),
+        password,
+        ...(registering
+          ? { fullName: form.get("fullName"), phone: form.get("phone") }
+          : { rememberMe }),
       };
       const result = await request(path, { method: "POST", body: JSON.stringify(body) });
-      localStorage.setItem("hotel-token", result.accessToken);
-      localStorage.setItem("hotel-user", JSON.stringify(result.user));
+      storeSession(result, !registering && rememberMe);
       setUser(result.user);
+      setExpiresAt(result.expiresAt);
       setModal("");
+      setPage(result.user.roles?.includes("ADMIN") ? "admin"
+        : result.user.roles?.includes("RECEPTIONIST") ? "reception" : "bookings");
       setNotice(`Welcome${result.user.fullName ? `, ${result.user.fullName.split(" ")[0]}` : ""}.`);
     } catch (reason) { showError(reason); }
     finally { setBusy(false); }
@@ -150,6 +256,10 @@ export default function App() {
   async function resetPassword(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    if (form.get("password") !== form.get("confirmPassword")) {
+      showError(new Error("Passwords do not match."));
+      return;
+    }
     setBusy(true);
     try {
       await request("/api/auth/reset-password", {
@@ -164,9 +274,9 @@ export default function App() {
   }
 
   function logout() {
-    localStorage.removeItem("hotel-token");
-    localStorage.removeItem("hotel-user");
+    clearStoredSession();
     setUser(null);
+    setExpiresAt(null);
     setPage("home");
     setNotice("You have been signed out.");
   }
@@ -220,7 +330,8 @@ export default function App() {
         body: JSON.stringify({ fullName: form.get("fullName"), phone: form.get("phone") || null }),
       });
       setUser(updated);
-      localStorage.setItem("hotel-user", JSON.stringify(updated));
+      const storage = sessionStorage.getItem("hotel-token") ? sessionStorage : localStorage;
+      storage.setItem("hotel-user", JSON.stringify(updated));
       setEditingProfile(false);
       setNotice("Your profile has been updated.");
     } catch (reason) { showError(reason); }
@@ -320,9 +431,13 @@ export default function App() {
 
   async function downloadInvoice(reference) {
     try {
-      const response = await fetch(`/api/invoices/${reference}/download`, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("hotel-token")}` },
+      const response = await fetch(`${API_BASE_URL}/api/invoices/${reference}/download`, {
+        headers: { Authorization: `Bearer ${storedToken()}` },
       });
+      if (response.status === 401) {
+        window.dispatchEvent(new Event("hotel:session-expired"));
+        throw new Error("Your session has expired. Please sign in again.");
+      }
       if (!response.ok) throw new Error("Invoice could not be downloaded.");
       const blob = await response.blob();
       const link = document.createElement("a");
@@ -354,6 +469,8 @@ export default function App() {
         <a className="brand" href="#" onClick={() => setPage("home")} aria-label="Aurelia Hotel home">
           <span className="brand-mark">A</span><span>AURELIA <small>HOTEL & RESIDENCES</small></span>
         </a>
+        <button className="mobile-menu-toggle" aria-expanded={mobileNavOpen} aria-label={mobileNavOpen ? "Close navigation" : "Open navigation"}
+          onClick={() => setMobileNavOpen(!mobileNavOpen)}>{mobileNavOpen ? "Close" : "Menu"}</button>
         <nav className="desktop-nav">
           <button onClick={() => setPage("home")}>The hotel</button>
           <button onClick={() => setPage("rooms")}>Rooms & suites</button>
@@ -363,6 +480,13 @@ export default function App() {
           {isAdmin && <button onClick={() => setPage("admin")}>Admin</button>}
           {(isReception || isAdmin) && <button onClick={() => setPage("reception")}>Reception</button>}
         </nav>
+        {mobileNavOpen && <nav className="mobile-nav">
+          <button onClick={() => { setPage("home"); setMobileNavOpen(false); }}>The hotel</button>
+          <button onClick={() => { setPage("rooms"); setMobileNavOpen(false); }}>Rooms & suites</button>
+          {user && <button onClick={() => { setPage("bookings"); setMobileNavOpen(false); }}>My stays</button>}
+          {isAdmin && <button onClick={() => { setPage("admin"); setMobileNavOpen(false); }}>Admin</button>}
+          {(isReception || isAdmin) && <button onClick={() => { setPage("reception"); setMobileNavOpen(false); }}>Reception</button>}
+        </nav>}
         <div className="header-actions">
           {user && <button className="account-link" onClick={openNotifications}>Updates{notifications.some((item) => !item.read) ? " •" : ""}</button>}
           {user ? <button className="account-link" onClick={() => setModal("profile")}>{user.fullName?.split(" ")[0] || "My account"}</button>
@@ -527,13 +651,15 @@ export default function App() {
           {modal === "profile" ? <><span className="eyebrow"><i /> YOUR ACCOUNT</span><h2 id="modal-heading">Welcome, <em>{user?.fullName?.split(" ")[0]}.</em></h2><p>{user?.email}</p><p>Account access: {user?.roles?.join(", ")}</p>{editingProfile ? <form className="auth-form" onSubmit={saveProfile}><label>Full name<input name="fullName" defaultValue={user?.fullName} required maxLength="120" /></label><label>Phone<input name="phone" defaultValue={user?.phone || ""} maxLength="32" /></label><button className="button button-dark full-button">Save profile</button></form> : <button className="text-link" onClick={() => setEditingProfile(true)}>Edit profile</button>}<button className="button button-dark full-button profile-stays" onClick={() => { setModal(""); setPage("bookings"); }}>View my stays</button></> :
             modal === "notifications" ? <><span className="eyebrow"><i /> YOUR STAY, IN THE KNOW</span><h2 id="modal-heading">A few <em>updates.</em></h2>{notifications.length ? <div className="notification-list">{notifications.map((item) => <article className={item.read ? "notification-item read" : "notification-item"} key={item.id}><strong>{item.title}</strong><p>{item.message}</p><small>{new Date(item.createdAt).toLocaleString()}</small>{!item.read && <button className="text-link" onClick={() => markNotificationRead(item.id)}>Mark as read</button>}</article>)}</div> : <p>No updates just yet.</p>}</> :
             modal === "forgot" ? <><span className="eyebrow"><i /> ACCOUNT RECOVERY</span><h2 id="modal-heading">A fresh <em>start.</em></h2><p>Enter your account email and we’ll send a one-time reset link.</p><form className="auth-form" onSubmit={requestPasswordReset}><label>Email address<input name="email" type="email" autoComplete="email" required /></label><button className="button button-dark full-button" disabled={busy}>{busy ? "Sending..." : "Send reset link"} <span>↗</span></button></form></> :
-            modal === "reset" ? <><span className="eyebrow"><i /> ACCOUNT RECOVERY</span><h2 id="modal-heading">Choose a new <em>password.</em></h2><form className="auth-form" onSubmit={resetPassword}><label>New password<input name="password" type="password" autoComplete="new-password" minLength="10" maxLength="72" required /></label><button className="button button-dark full-button" disabled={busy}>{busy ? "Saving..." : "Reset password"} <span>↗</span></button></form></> :
+            modal === "reset" ? <><span className="eyebrow"><i /> ACCOUNT RECOVERY</span><h2 id="modal-heading">Choose a new <em>password.</em></h2><form className="auth-form" onSubmit={resetPassword}><PasswordField name="password" label="New password" autoComplete="new-password" minLength={10} maxLength={72} /><PasswordField name="confirmPassword" label="Confirm new password" autoComplete="new-password" minLength={10} maxLength={72} /><button className="button button-dark full-button" disabled={busy}>{busy ? "Saving..." : "Reset password"} <span>↗</span></button></form></> :
             <><span className="eyebrow"><i /> {modal === "register" ? "A MORE PERSONAL STAY" : "WELCOME BACK"}</span><h2 id="modal-heading">{modal === "register" ? <>Make yourself <em>at home.</em></> : <>Good to have you <em>back.</em></>}</h2>
               <form className="auth-form" onSubmit={authenticate}>
                 {modal === "register" && <label>Full name<input name="fullName" autoComplete="name" required maxLength="120" /></label>}
                 <label>Email address<input name="email" type="email" autoComplete="email" required /></label>
-                {modal === "register" && <label>Phone (optional)<input name="phone" type="tel" autoComplete="tel" maxLength="32" /></label>}
-                <label>Password<input name="password" type="password" autoComplete={modal === "register" ? "new-password" : "current-password"} minLength={modal === "register" ? 10 : 1} required /></label>
+                {modal === "register" && <label>Mobile number<input name="phone" type="tel" autoComplete="tel" pattern="[+()0-9 .-]{7,32}" title="Enter a valid phone number" required maxLength="32" /></label>}
+                <PasswordField name="password" label="Password" autoComplete={modal === "register" ? "new-password" : "current-password"} minLength={modal === "register" ? 10 : 1} maxLength={72} />
+                {modal === "register" && <PasswordField name="confirmPassword" label="Confirm password" autoComplete="new-password" minLength={10} maxLength={72} />}
+                {modal === "login" && <label className="remember-option"><input name="rememberMe" type="checkbox" /> Remember me</label>}
                 <button className="button button-dark full-button" disabled={busy}>{busy ? "Please wait..." : modal === "register" ? "Create your account" : "Sign in"} <span>↗</span></button>
               </form>
               <p className="modal-switch">{modal === "register" ? "Already a guest?" : "New to Aurelia?"} <button className="text-link" onClick={() => setModal(modal === "register" ? "login" : "register")}>{modal === "register" ? "Sign in" : "Create an account"}</button>{modal === "login" && <><br /><button className="text-link" onClick={() => setModal("forgot")}>Forgot password?</button></>}</p>

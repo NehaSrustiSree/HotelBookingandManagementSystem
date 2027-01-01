@@ -1,10 +1,10 @@
 # Aurelia Hotel Booking and Management System
 
-A Java 21 / Spring Boot REST API and responsive React frontend for hotel room discovery, reservations, simulated payment, guest profiles, check-in/out, invoices, housekeeping, reviews, and admin metrics.
+A Java 25 / Spring Boot REST API and responsive React frontend for hotel room discovery, reservations, simulated payment, guest profiles, check-in/out, invoices, housekeeping, reviews, and admin metrics.
 
 ## Stack
 
-- Java 21, Spring Boot 3.4, Spring Security JWT, Spring Data JPA
+- Java 25, Spring Boot 3.5, Spring Security JWT, Spring Data JPA
 - MySQL 8 and Flyway schema migrations
 - React 19, Vite, Tailwind CSS
 - OpenAPI/Swagger UI, PDFBox invoices, JUnit 5 and Mockito
@@ -17,11 +17,52 @@ A Java 21 / Spring Boot REST API and responsive React frontend for hotel room di
 3. Run `docker compose up --build`.
 4. Open the frontend at <http://localhost:5173>. Swagger UI is at <http://localhost:8080/swagger-ui/index.html>.
 
+The frontend and API ports are bound to localhost and are not exposed to other machines on the network by default.
+
 The database schema and sample room inventory are installed automatically. Set `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` in `.env` to provision the initial administrator on first startup. The admin account is created only if that email is not already registered; changing the environment password does not reset an existing account. Password reset email requires SMTP settings (`SPRING_MAIL_HOST`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`); the endpoint reports an explicit service-unavailable error when mail is not configured.
+
+## Deploy with Docker and Kubernetes
+
+The local Kubernetes resources are in [`k8s/deployment.yaml`](./k8s/deployment.yaml). The deployment uses locally built Docker images, a persistent MySQL volume, and Kubernetes probes. The frontend stays inside the cluster and is accessed with a localhost-only port-forward.
+
+1. Ensure Docker Desktop Kubernetes is enabled and `kubectl config current-context` points to the intended cluster.
+2. Ensure `.env` contains non-placeholder values for `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `JWT_SECRET`, `APP_ADMIN_EMAIL`, and `APP_ADMIN_PASSWORD`. Keep `.env` private; it is git-ignored.
+3. Create the namespace and Kubernetes secret without writing secret values into the manifest:
+
+   ```powershell
+   kubectl create namespace hotel-booking --dry-run=client -o yaml | kubectl apply -f -
+   kubectl create secret generic hotel-secrets --from-env-file=.env -n hotel-booking --dry-run=client -o yaml | kubectl apply -f -
+   ```
+
+4. Build the images with Docker and apply the Kubernetes resources:
+
+   ```powershell
+   docker build -t hotel-booking-backend:local -f Dockerfile .
+   docker build -t hotel-booking-frontend:local -f frontend/Dockerfile frontend
+   kubectl apply -f k8s/deployment.yaml
+   kubectl rollout status deployment/mysql -n hotel-booking
+   kubectl rollout status deployment/backend -n hotel-booking
+   kubectl rollout status deployment/frontend -n hotel-booking
+   kubectl port-forward -n hotel-booking service/frontend 5174:80
+   ```
+
+Open <http://localhost:5174> after starting the port-forward. The MySQL data is stored in the `mysql-data` persistent volume claim. Back up the database before deleting that claim. For clusters other than Docker Desktop, push the built images to a registry and update the image names in the manifest.
+
+## Managed deployment (Vercel, Render, and Railway)
+
+Deployment configuration is included for a Vercel static frontend and a Docker-based Spring Boot service on Render. Provision a MySQL database on Railway separately; the Render service connects to it over Railway's public TCP endpoint.
+
+1. In Railway, provision MySQL and note its public hostname, port, database name, username, and password. Build `DB_URL` as `jdbc:mysql://HOST:PORT/DATABASE?sslMode=REQUIRED`; keep all credentials in provider environment settings.
+2. Import this repository into Render and select `render.yaml`. Set `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET` (at least 32 random UTF-8 bytes), `APP_ADMIN_EMAIL`, and `APP_ADMIN_PASSWORD` (at least 12 characters). The blueprint disables automatic deploys. The Render service uses its assigned `PORT` and exposes `/actuator/health` for health checks.
+3. Deploy the backend and copy its HTTPS origin. `CORS_ALLOWED_ORIGINS` must be the exact Vercel origin (for example `https://your-site.vercel.app`, without a trailing slash), and `FRONTEND_URL` must be that same origin.
+4. Import the repository into Vercel with the project root set to `frontend`. Set `VITE_API_BASE_URL` to the Render HTTPS origin (without `/api`), then deploy. Vercel builds with `frontend/vercel.json`; API calls are sent directly to Render.
+5. Configure SMTP environment variables on Render to enable password reset emails. Without SMTP, password reset requests return an explicit service-unavailable error.
+
+The Render blueprint requests its free web-service tier; free instances may sleep and are not intended for always-on production traffic. Current provider prices could not be verified from this environment, so review Vercel, Render, and Railway pricing and approve any paid tier before provisioning or upgrading. No provider service has been created and no purchase has been made. Railway credentials, provider authorization, and the final Vercel/Render URLs are required to complete and live-test deployment.
 
 ## Run locally
 
-Requirements: Java 21, Maven 3.9+, Node.js 20+, and MySQL 8.
+Requirements: Java 25, Maven 3.9+, Node.js 20+, and MySQL 8.
 
 Set `DB_URL`, `DB_USER`, `DB_PASSWORD`, and `JWT_SECRET` in the environment. `JWT_SECRET` must contain at least 32 bytes. Optionally set `APP_ADMIN_EMAIL`, `APP_ADMIN_PASSWORD`, and `APP_ADMIN_NAME`. Start the API with `mvn spring-boot:run`, then run `npm install` and `npm run dev` from `frontend/`.
 

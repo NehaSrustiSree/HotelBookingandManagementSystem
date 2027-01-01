@@ -21,8 +21,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.Locale;
 
 @Service
@@ -34,10 +32,12 @@ public class AuthService {
     private final JwtEncoder jwtEncoder;
     private final UserService userService;
     private final long tokenMinutes;
+    private final long rememberMeTokenMinutes;
 
     public AuthService(UserAccountRepository users, RoleRepository roles, PasswordEncoder passwordEncoder,
                        AuthenticationManager authenticationManager, JwtEncoder jwtEncoder, UserService userService,
-                       @Value("${app.jwt.expiration-minutes:120}") long tokenMinutes) {
+                       @Value("${app.jwt.expiration-minutes:60}") long tokenMinutes,
+                       @Value("${app.jwt.remember-me-expiration-minutes:10080}") long rememberMeTokenMinutes) {
         this.users = users;
         this.roles = roles;
         this.passwordEncoder = passwordEncoder;
@@ -45,6 +45,7 @@ public class AuthService {
         this.jwtEncoder = jwtEncoder;
         this.userService = userService;
         this.tokenMinutes = tokenMinutes;
+        this.rememberMeTokenMinutes = rememberMeTokenMinutes;
     }
 
     @Transactional
@@ -57,7 +58,7 @@ public class AuthService {
                 .orElseThrow(() -> new IllegalStateException("CUSTOMER role is missing from database seed data"));
         UserAccount user = users.save(new UserAccount(request.fullName().trim(), email,
                 passwordEncoder.encode(request.password()), blankToNull(request.phone()), customerRole));
-        return issueToken(user);
+        return issueToken(user, tokenMinutes);
     }
 
     @Transactional(readOnly = true)
@@ -66,12 +67,12 @@ public class AuthService {
                 new UsernamePasswordAuthenticationToken(request.email().trim().toLowerCase(Locale.ROOT), request.password()));
         UserAccount user = users.findByEmailIgnoreCase(authentication.getName())
                 .orElseThrow(() -> new IllegalStateException("Authenticated account could not be loaded"));
-        return issueToken(user);
+        return issueToken(user, request.rememberMe() ? rememberMeTokenMinutes : tokenMinutes);
     }
 
-    private AuthResponse issueToken(UserAccount user) {
+    private AuthResponse issueToken(UserAccount user, long validityMinutes) {
         Instant now = Instant.now();
-        Instant expires = now.plusSeconds(tokenMinutes * 60);
+        Instant expires = now.plusSeconds(validityMinutes * 60);
         String token = jwtEncoder.encode(JwtEncoderParameters.from(
                 org.springframework.security.oauth2.jwt.JwsHeader.with(MacAlgorithm.HS256).build(),
                 JwtClaimsSet.builder()
@@ -82,7 +83,7 @@ public class AuthService {
                         .claim("roles", user.getRoles().stream().map(Role::getName).toList())
                         .claim("userId", user.getId())
                         .build())).getTokenValue();
-        return new AuthResponse(token, "Bearer", LocalDateTime.ofInstant(expires, ZoneOffset.UTC), userService.response(user));
+        return new AuthResponse(token, "Bearer", expires, userService.response(user));
     }
 
     private String blankToNull(String value) {
