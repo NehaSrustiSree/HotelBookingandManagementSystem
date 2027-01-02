@@ -52,7 +52,7 @@ public class Booking {
     private BigDecimal totalPrice;
 
     @Column(nullable = false, length = 3)
-    private String currency = "USD";
+    private String currency = "INR";
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;

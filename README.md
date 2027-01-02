@@ -21,7 +21,7 @@ The frontend and API ports are bound to localhost and are not exposed to other m
 
 The database schema and sample room inventory are installed automatically. Set `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` in `.env` to provision the initial administrator on first startup. The admin account is created only if that email is not already registered; changing the environment password does not reset an existing account. Password reset email requires SMTP settings (`SPRING_MAIL_HOST`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`); the endpoint reports an explicit service-unavailable error when mail is not configured.
 
-The sample database includes six room categories and twelve available rooms. Administrators can add or update inventory through the Admin > Rooms page, guests can search exact date availability and estimated nightly totals, and reception staff can find currently available rooms for front-desk reservations and complete check-in/check-out actions.
+The sample database includes six room categories and twelve available rooms. Prices and bookings are denominated in INR and displayed with the Indian rupee symbol. Migration V5 converts existing USD-denominated room, booking, payment, and invoice amounts at ₹83 per USD, then records existing bookings and payments as INR. Administrators can add or update inventory through the Admin > Rooms page, guests can search exact date availability and estimated nightly totals, and reception staff can find currently available rooms for front-desk reservations and complete check-in/check-out actions.
 
 ## Deploy with Docker and Kubernetes
 

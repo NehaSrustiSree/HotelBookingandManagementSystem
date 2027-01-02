@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.math.BigDecimal;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @SpringBootTest
@@ -23,5 +25,11 @@ class HotelBookingApplicationTest {
     @Test
     void seedsTwelveBookableRooms() {
         assertEquals(12, rooms.countByActiveTrue());
+    }
+
+    @Test
+    void convertsSeedRoomPricesToIndianRupees() {
+        var standardRoom = rooms.findByRoomNumberIgnoreCase("101").orElseThrow();
+        assertEquals(new BigDecimal("9877.00"), standardRoom.getPricePerNight());
     }
 }
