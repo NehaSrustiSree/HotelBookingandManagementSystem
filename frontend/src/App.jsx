@@ -92,6 +92,12 @@ async function request(path, options = {}) {
 }
 
 const money = (amount) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(amount || 0);
+const nightsBetween = (checkIn, checkOut) => {
+  const start = new Date(`${checkIn}T00:00:00`);
+  const end = new Date(`${checkOut}T00:00:00`);
+  const nights = Math.round((end - start) / 86400000);
+  return Number.isFinite(nights) && nights > 0 ? nights : 0;
+};
 
 export default function App() {
   const [initialSession] = useState(readStoredSession);
@@ -185,6 +191,16 @@ export default function App() {
     }
   }, [page, user, isAdmin, isReception, adminSection]);
 
+  useEffect(() => {
+    if (page !== "reception" || (!isReception && !isAdmin)) return;
+    const query = new URLSearchParams({
+      checkIn: dates.checkIn,
+      checkOut: dates.checkOut,
+      guests: String(dates.guests),
+    });
+    request(`/api/rooms/available?${query}`).then(setReceptionRooms).catch(showError);
+  }, [page, isReception, isAdmin, dates.checkIn, dates.checkOut, dates.guests]);
+
   function showError(reason) {
     setError(reason.message || "Something went wrong.");
     setTimeout(() => setError(""), 5000);
@@ -192,6 +208,14 @@ export default function App() {
 
   async function searchRooms(event) {
     event?.preventDefault();
+    if (!dates.checkIn || !dates.checkOut || dates.checkOut <= dates.checkIn) {
+      showError(new Error("Choose an arrival and a departure date after the arrival."));
+      return;
+    }
+    if (dates.checkIn <= new Date().toISOString().slice(0, 10)) {
+      showError(new Error("Check-in must be in the future."));
+      return;
+    }
     setBusy(true);
     try {
       const query = new URLSearchParams({
@@ -449,6 +473,10 @@ export default function App() {
   }
 
   const roomCards = useMemo(() => rooms.map((room) => (
+    (() => {
+      const nights = nightsBetween(dates.checkIn, dates.checkOut);
+      const stayTotal = nights * Number(room.pricePerNight || 0);
+      return (
     <article className="room-card" key={room.id}>
       <div className="room-photo">
         <img src={room.images?.[0]?.imageUrl || "https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=1400&q=85"} alt={room.category} />
@@ -458,9 +486,12 @@ export default function App() {
         <div className="room-title-row"><h3>{room.category}</h3><span>{money(room.pricePerNight)} <small>/ night</small></span></div>
         <p>{room.description}</p>
         <div className="amenities">{room.amenities?.slice(0, 4).map((item) => <span key={item}>{item}</span>)}</div>
+        {nights > 0 && <div className="stay-estimate"><span>{nights} night{nights === 1 ? "" : "s"} · {dates.guests} guest{Number(dates.guests) === 1 ? "" : "s"}</span><strong>{money(stayTotal)} estimated</strong></div>}
         <button className="button button-dark full-button" disabled={busy} onClick={() => bookRoom(room)}>Reserve this room <span>↗</span></button>
       </div>
     </article>
+      );
+    })()
   )), [rooms, dates, user, busy]);
 
   return (
@@ -514,7 +545,11 @@ export default function App() {
 
           <section className="booking-panel" id="stay">
             <form onSubmit={searchRooms}>
-              <label>ARRIVAL<input type="date" min={tomorrow()} value={dates.checkIn} onChange={(e) => setDates({ ...dates, checkIn: e.target.value })} required /></label>
+              <label>ARRIVAL<input type="date" min={tomorrow()} value={dates.checkIn} onChange={(e) => {
+                const checkIn = e.target.value;
+                const checkOut = dates.checkOut <= checkIn ? tomorrow(2) : dates.checkOut;
+                setDates({ ...dates, checkIn, checkOut });
+              }} required /></label>
               <label>DEPARTURE<input type="date" min={dates.checkIn || tomorrow()} value={dates.checkOut} onChange={(e) => setDates({ ...dates, checkOut: e.target.value })} required /></label>
               <label>GUESTS<select value={dates.guests} onChange={(e) => setDates({ ...dates, guests: e.target.value })}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n}>{n}</option>)}</select></label>
               <label>ROOM TYPE<select value={dates.category} onChange={(e) => setDates({ ...dates, category: e.target.value })}>{categories.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
@@ -562,7 +597,11 @@ export default function App() {
       {page === "rooms" && <main className="inner-page section-wrap">
         <span className="eyebrow"><i /> FIND YOUR SPACE</span><h1 className="page-title">Rooms & <em>suites.</em></h1>
         <form className="room-search-inline" onSubmit={searchRooms}>
-          <label>Arrival<input type="date" min={tomorrow()} value={dates.checkIn} onChange={(e) => setDates({ ...dates, checkIn: e.target.value })} /></label>
+          <label>Arrival<input type="date" min={tomorrow()} value={dates.checkIn} onChange={(e) => {
+            const checkIn = e.target.value;
+            const checkOut = dates.checkOut <= checkIn ? tomorrow(2) : dates.checkOut;
+            setDates({ ...dates, checkIn, checkOut });
+          }} /></label>
           <label>Departure<input type="date" min={dates.checkIn} value={dates.checkOut} onChange={(e) => setDates({ ...dates, checkOut: e.target.value })} /></label>
           <label>Guests<select value={dates.guests} onChange={(e) => setDates({ ...dates, guests: e.target.value })}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n}>{n}</option>)}</select></label>
           <label>Room type<select value={dates.category} onChange={(e) => setDates({ ...dates, category: e.target.value })}>{categories.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
@@ -630,7 +669,10 @@ export default function App() {
         <section className="chart-card admin-table-wrap"><h2>Walk-in / front-desk reservation</h2><p className="settings-note">A customer account is created for a new guest email. A room is confirmed only when it is available for the selected dates.</p><form className="admin-form-grid" onSubmit={createWalkIn}>
           <label>Guest name<input name="guestName" required maxLength="120" /></label><label>Guest email<input name="guestEmail" type="email" required maxLength="190" /></label><label>Phone<input name="phone" maxLength="32" /></label>
           <label>Room<select name="roomId" required>{receptionRooms.map((room) => <option value={room.id} key={room.id}>{room.roomNumber} · {room.category} · {money(room.pricePerNight)}/night</option>)}</select></label>
-          <label>Check-in<input name="checkIn" type="date" min={tomorrow()} defaultValue={dates.checkIn} onChange={(event) => setDates({ ...dates, checkIn: event.target.value })} required /></label><label>Check-out<input name="checkOut" type="date" min={dates.checkIn} defaultValue={dates.checkOut} onChange={(event) => setDates({ ...dates, checkOut: event.target.value })} required /></label>
+          <label>Check-in<input name="checkIn" type="date" min={tomorrow()} value={dates.checkIn} onChange={(event) => {
+            const checkIn = event.target.value;
+            setDates({ ...dates, checkIn, checkOut: dates.checkOut <= checkIn ? tomorrow(2) : dates.checkOut });
+          }} required /></label><label>Check-out<input name="checkOut" type="date" min={dates.checkIn} value={dates.checkOut} onChange={(event) => setDates({ ...dates, checkOut: event.target.value })} required /></label>
           <label>Guests<input name="guestCount" type="number" min="1" defaultValue="1" required /></label><div className="admin-form-actions"><button className="button button-dark">Confirm front-desk stay</button></div>
         </form></section>
         <div className="booking-list">{bookings.map((booking) => <article className="booking-row" key={booking.id}>
