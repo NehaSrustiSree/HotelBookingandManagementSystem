@@ -8,6 +8,8 @@ services:
     healthCheckPath: /actuator/health
     autoDeploy: false
     envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: postgresql
       - key: DB_URL
         sync: false
       - key: DB_USER

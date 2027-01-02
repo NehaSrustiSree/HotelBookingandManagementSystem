@@ -505,25 +505,29 @@ export default function App() {
         <nav className="desktop-nav">
           <button onClick={() => setPage("home")}>The hotel</button>
           <button onClick={() => setPage("rooms")}>Rooms & suites</button>
+          <button onClick={() => user ? setPage("bookings") : setModal("login")}>My stays</button>
           <a href="#experience">Experiences</a>
           <a href="#reviews">Guest stories</a>
-          {user && <button onClick={() => setPage("bookings")}>My stays</button>}
           {isAdmin && <button onClick={() => setPage("admin")}>Admin</button>}
           {(isReception || isAdmin) && <button onClick={() => setPage("reception")}>Reception</button>}
         </nav>
         {mobileNavOpen && <nav className="mobile-nav">
           <button onClick={() => { setPage("home"); setMobileNavOpen(false); }}>The hotel</button>
           <button onClick={() => { setPage("rooms"); setMobileNavOpen(false); }}>Rooms & suites</button>
-          {user && <button onClick={() => { setPage("bookings"); setMobileNavOpen(false); }}>My stays</button>}
+          <button onClick={() => { if (user) setPage("bookings"); else setModal("login"); setMobileNavOpen(false); }}>My stays</button>
+          {!user && <>
+            <button onClick={() => { setModal("login"); setMobileNavOpen(false); }}>Log in</button>
+            <button onClick={() => { setModal("register"); setMobileNavOpen(false); }}>Sign up</button>
+          </>}
           {isAdmin && <button onClick={() => { setPage("admin"); setMobileNavOpen(false); }}>Admin</button>}
           {(isReception || isAdmin) && <button onClick={() => { setPage("reception"); setMobileNavOpen(false); }}>Reception</button>}
         </nav>}
         <div className="header-actions">
           {user && <button className="account-link" onClick={openNotifications}>Updates{notifications.some((item) => !item.read) ? " •" : ""}</button>}
           {user ? <button className="account-link" onClick={() => setModal("profile")}>{user.fullName?.split(" ")[0] || "My account"}</button>
-            : <button className="account-link" onClick={() => setModal("login")}>Sign in</button>}
+            : <button className="account-link" onClick={() => setModal("login")}>Log in</button>}
           {user ? <button className="button button-outline small-button" onClick={logout}>Sign out</button>
-            : <button className="button button-dark small-button" onClick={() => setModal("register")}>Join us</button>}
+            : <button className="button button-dark small-button" onClick={() => setModal("register")}>Sign up</button>}
         </div>
       </header>
 

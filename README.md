@@ -5,7 +5,7 @@ A Java 25 / Spring Boot REST API and responsive React frontend for hotel room di
 ## Stack
 
 - Java 25, Spring Boot 3.5, Spring Security JWT, Spring Data JPA
-- MySQL 8 and Flyway schema migrations
+- MySQL 8 for local development and Flyway migrations; PostgreSQL for the hosted deployment profile
 - React 19, Vite, Tailwind CSS
 - OpenAPI/Swagger UI, PDFBox invoices, JUnit 5 and Mockito
 - Docker Compose for local services
@@ -50,27 +50,31 @@ The local Kubernetes resources are in [`k8s/deployment.yaml`](./k8s/deployment.y
 
 Open <http://localhost:5174> after starting the port-forward. The MySQL data is stored in the `mysql-data` persistent volume claim. Back up the database before deleting that claim. For clusters other than Docker Desktop, push the built images to a registry and update the image names in the manifest.
 
-## Managed deployment (Vercel, Render, and Railway)
+## Managed deployment (Vercel, Render, and PostgreSQL)
 
 Live Vercel frontend: https://frontend-steel-nine-67.vercel.app
 
-Deployment configuration is included for a Vercel static frontend and a Docker-based Spring Boot service on Render. Provision a MySQL database on Railway separately; the Render service connects to it over Railway's public TCP endpoint.
+Deployment configuration is included for a Vercel static frontend and a Docker-based Spring Boot service on Render. The hosted backend uses the `postgresql` Spring profile and separate PostgreSQL Flyway migrations; local Docker Compose and Kubernetes continue to use MySQL. Aiven currently lists a $0/month PostgreSQL plan with 1 GB of storage; check its current plan limits and availability before creating a service. Render's free web service can sleep when idle.
 
-1. In Railway, provision MySQL and note its public hostname, port, database name, username, and password. Build `DB_URL` as `jdbc:mysql://HOST:PORT/DATABASE?sslMode=REQUIRED`; keep all credentials in provider environment settings.
-2. Import this repository into Render and select `render.yaml`. Set `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET` (at least 32 random UTF-8 bytes), `APP_ADMIN_EMAIL`, and `APP_ADMIN_PASSWORD` (at least 12 characters). The blueprint disables automatic deploys. The Render service uses its assigned `PORT` and exposes `/actuator/health` for health checks.
+1. Provision a PostgreSQL database on a confirmed $0 plan and note its hostname, port, database name, username, and password. Set `DB_URL` to `jdbc:postgresql://HOST:PORT/DATABASE?sslmode=require`; keep credentials only in provider environment settings.
+2. Import this repository into Render and select `render.yaml`. Set `DB_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET` (at least 32 random UTF-8 bytes), `APP_ADMIN_EMAIL`, and `APP_ADMIN_PASSWORD` (at least 12 characters). The blueprint activates the `postgresql` profile and disables automatic deploys. The Render service uses its assigned `PORT` and exposes `/actuator/health` for health checks.
 3. Deploy the backend and copy its HTTPS origin. `CORS_ALLOWED_ORIGINS` must be the exact Vercel origin (for example `https://your-site.vercel.app`, without a trailing slash), and `FRONTEND_URL` must be that same origin.
 4. Import the repository into Vercel with the project root set to `frontend`. Set `VITE_API_BASE_URL` to the Render HTTPS origin (without `/api`), then deploy. Vercel builds with `frontend/vercel.json`; API calls are sent directly to Render.
 5. Configure SMTP environment variables on Render to enable password reset emails. Without SMTP, password reset requests return an explicit service-unavailable error.
 
-The Render blueprint requests its free web-service tier; free instances may sleep and are not intended for always-on production traffic. Current provider prices could not be verified from this environment, so review Vercel, Render, and Railway pricing and approve any paid tier before provisioning or upgrading. No provider service has been created and no purchase has been made. Railway credentials, provider authorization, and the final Vercel/Render URLs are required to complete and live-test deployment.
+The PostgreSQL migrations create a fresh schema and seed the room inventory; they do not copy existing users, bookings, or payments from a MySQL database. The MySQL database remains the local development database. An Aiven PostgreSQL service is provisioned on its Free tier; the account also displays trial credits, but no billing details or paid upgrade were added. The Render backend has not yet been provisioned. Do not upgrade or add billing without separate approval, and keep all database credentials in provider settings rather than this repository.
 
 ## Run locally
 
-Requirements: Java 25, Maven 3.9+, Node.js 20+, and MySQL 8.
+Requirements: Java 25, Maven 3.9+, Node.js 20+, and Docker (which supplies MySQL 8 for the local Compose setup).
 
 Set `DB_URL`, `DB_USER`, `DB_PASSWORD`, and `JWT_SECRET` in the environment. `JWT_SECRET` must contain at least 32 bytes. Optionally set `APP_ADMIN_EMAIL`, `APP_ADMIN_PASSWORD`, and `APP_ADMIN_NAME`. Start the API with `mvn spring-boot:run`, then run `npm install` and `npm run dev` from `frontend/`.
 
 The Vite development server proxies `/api` to `http://localhost:8080`. Adjust `CORS_ALLOWED_ORIGINS` if serving the frontend from a different origin.
+
+## Site navigation
+
+The desktop navigation includes The hotel, Rooms & suites, and My stays. My stays opens the login dialog for signed-out visitors. Log in and Sign up are available in the header and mobile menu. Experiences and Guest stories link to their sections on the home page; Admin and Reception appear only for users with the corresponding roles.
 
 ## Main API routes
 
